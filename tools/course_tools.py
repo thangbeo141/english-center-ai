@@ -11,9 +11,8 @@ CACHE_KEY = "all_active_courses"
 @tool
 def get_available_courses() -> str:
     """
-    Tra cứu danh sách tất cả các khóa học chính thức trực tiếp từ Cơ sở dữ liệu của Trung tâm Tiếng Anh NextStep,
-    bao gồm mã khóa học, tên khóa học, mô tả nội dung và giá học phí chính xác nhất.
-    Công cụ này có tích hợp sẵn In-Memory TTL Cache 10 phút để giảm tải truy vấn Neon PostgreSQL.
+    Chỉ dùng để XEM thông tin, mô tả và học phí tất cả các khóa học của Trung tâm Tiếng Anh NextStep từ Neon DB.
+    KHÔNG dùng công cụ này thay cho việc đăng ký; nếu người dùng muốn ĐĂNG KÝ / GHI DANH, hãy gọi `prepare_course_enrollment`.
     """
     # 1. Kiểm tra trong Cache trước
     if CACHE_KEY in _course_cache:
@@ -51,3 +50,118 @@ def get_available_courses() -> str:
         
     except Exception as e:
         return f"Lỗi khi truy vấn Cơ sở dữ liệu Neon: {str(e)}"
+
+
+def make_prepare_enrollment_tool(user_role: str = "guest", user_id: int | None = None):
+    """
+    Factory tạo Tool đề xuất đăng ký khóa học (Human-in-the-Loop).
+    user_role và user_id được khóa cứng ở phía server từ JWT để chống Prompt Injection giả mạo danh tính.
+    Tool CHỈ kiểm tra điều kiện và tạo yêu cầu xác nhận, tuyệt đối KHÔNG tự ghi vào DB.
+    """
+
+    @tool
+    def prepare_course_enrollment(course_query: str) -> str:
+        """
+        BẮT BUỘC gọi công cụ này bất cứ khi nào người dùng (cả khách vãng lai hoặc học viên) nói muốn ĐĂNG KÝ / GHI DANH một khóa học.
+        Tham số `course_query`: tên khóa học hoặc mã ID khóa học (ví dụ: "Luyện thi IELTS mục tiêu 7.5+", "IELTS 7.5", "Toeic 500+", hoặc "4").
+        Công cụ sẽ kiểm tra điều kiện và tạo thẻ Xác nhận đăng ký / nút Đăng nhập trực tiếp trên khung chat.
+        """
+        try:
+            course = None
+            q = (course_query or "").strip()
+            with get_db_cursor() as cur:
+                if q.isdigit():
+                    cur.execute(
+                        "SELECT id, title, price FROM courses WHERE id = %s;",
+                        (int(q),),
+                    )
+                    course = cur.fetchone()
+                elif q:
+                    cur.execute("SELECT id, title, price FROM courses ORDER BY id ASC;")
+                    all_courses = cur.fetchall()
+                    q_low = q.lower()
+                    q_tokens = [t for t in q_low.split() if len(t) >= 2]
+                    best_score = 0
+                    for c in all_courses:
+                        title_low = c["title"].lower()
+                        if q_low in title_low or title_low in q_low:
+                            course = c
+                            break
+                        score = sum(1 for tok in q_tokens if tok in title_low)
+                        if score > best_score:
+                            best_score = score
+                            course = c
+
+            if not course:
+                return json.dumps(
+                    {
+                        "status": "NOT_FOUND",
+                        "message": f"Không tìm thấy khóa học phù hợp với '{course_query}'. Hãy gọi get_available_courses để xem danh sách chính xác.",
+                    },
+                    ensure_ascii=False,
+                )
+
+            price_val = float(course["price"]) if course["price"] is not None else 0
+            price_text = f"{price_val:,.0f} VNĐ".replace(",", ".")
+
+            if user_role == "guest" or not user_id:
+                return json.dumps(
+                    {
+                        "status": "AUTH_REQUIRED",
+                        "action_type": "login_required",
+                        "course_id": course["id"],
+                        "course_title": course["title"],
+                        "price": price_text,
+                        "message": "Người dùng chưa đăng nhập tài khoản học viên. Hãy mời họ đăng nhập để xác nhận đăng ký khóa học này.",
+                    },
+                    ensure_ascii=False,
+                )
+
+            if user_role != "student":
+                return json.dumps(
+                    {
+                        "status": "ROLE_NOT_ALLOWED",
+                        "message": "Chỉ tài khoản vai trò Học viên (student) mới có thể tự đăng ký khóa học.",
+                    },
+                    ensure_ascii=False,
+                )
+
+            with get_db_cursor() as cur:
+                cur.execute(
+                    "SELECT id FROM enrollments WHERE user_id = %s AND course_id = %s;",
+                    (user_id, course["id"]),
+                )
+                existing = cur.fetchone()
+
+            if existing:
+                return json.dumps(
+                    {
+                        "status": "ALREADY_ENROLLED",
+                        "course_id": course["id"],
+                        "course_title": course["title"],
+                        "message": f"Học viên đã đăng ký khóa học '{course['title']}' trước đó rồi.",
+                    },
+                    ensure_ascii=False,
+                )
+
+            return json.dumps(
+                {
+                    "status": "CONFIRMATION_REQUIRED",
+                    "action_type": "enroll_course",
+                    "course_id": course["id"],
+                    "course_title": course["title"],
+                    "price": price_text,
+                    "message": "Khóa học hợp lệ. Hãy tóm tắt tên khóa học, học phí và mời học viên bấm nút 'Xác nhận đăng ký' bên dưới.",
+                },
+                ensure_ascii=False,
+            )
+        except Exception as e:
+            return json.dumps(
+                {
+                    "status": "ERROR",
+                    "message": f"Lỗi kiểm tra thông tin đăng ký khóa học: {str(e)}",
+                },
+                ensure_ascii=False,
+            )
+
+    return prepare_course_enrollment

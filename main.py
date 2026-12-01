@@ -1,3 +1,4 @@
+import json
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,7 +8,7 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 
 from langchain_openai import ChatOpenAI
-from langchain_core.messages import HumanMessage, AIMessage
+from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 
 from core.config import settings
 from agent.graph import create_nextstep_agent
@@ -47,12 +48,13 @@ def get_llm():
             "HTTP-Referer": "http://localhost:8000",
             "X-Title": "English Center AI Agent"
         },
-        temperature=0.2
+        temperature=0.0
     )
 
 class ChatRequest(BaseModel):
     message: str
     user_role: Optional[str] = "guest" # "guest", "student", "teacher", "admin"
+    user_id: Optional[int] = None
 
 @app.get("/")
 def read_root():
@@ -98,12 +100,14 @@ def chat_with_agent(
 
     try:
         llm = get_llm()
-        agent_graph = create_nextstep_agent(llm, role=payload.user_role)
+        role = payload.user_role or "guest"
+        agent_graph = create_nextstep_agent(llm, role=role, user_id=payload.user_id)
         
         # Khởi tạo State đầu vào cho Đồ thị LangGraph
         initial_state = {
             "messages": [HumanMessage(content=payload.message)],
-            "user_role": payload.user_role or "guest",
+            "user_role": role,
+            "user_id": payload.user_id,
             "is_blocked": False,
             "block_reason": None,
             "tools_called": []
@@ -117,17 +121,31 @@ def chat_with_agent(
         tools_used = final_state.get("tools_called", [])
         
         final_answer = ""
+        pending_action = None
+
         for msg in reversed(messages):
-            if isinstance(msg, AIMessage) and msg.content:
+            if not final_answer and isinstance(msg, AIMessage) and msg.content:
                 final_answer = msg.content
-                break
+            if pending_action is None and isinstance(msg, ToolMessage) and getattr(msg, "name", "") == "prepare_course_enrollment":
+                try:
+                    tool_data = json.loads(msg.content)
+                    if tool_data.get("status") in ("CONFIRMATION_REQUIRED", "AUTH_REQUIRED"):
+                        pending_action = {
+                            "type": tool_data.get("action_type"),
+                            "course_id": tool_data.get("course_id"),
+                            "course_title": tool_data.get("course_title"),
+                            "price": tool_data.get("price"),
+                        }
+                except Exception:
+                    pass
 
         return {
             "success": True,
             "user_message": payload.message,
-            "user_role": payload.user_role or "guest",
+            "user_role": role,
             "is_blocked": is_blocked,
             "ai_response": final_answer,
+            "pending_action": pending_action,
             "tools_used": list(set(tools_used)),
             "total_graph_messages": len(messages),
             "model_used": settings.OPENROUTER_MODEL

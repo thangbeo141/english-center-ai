@@ -13,6 +13,7 @@ class AgentState(TypedDict):
     """
     messages: Annotated[Sequence[BaseMessage], add_messages]
     user_role: str
+    user_id: Optional[int]
     is_blocked: bool
     block_reason: Optional[str]
     tools_called: Annotated[list[str], lambda x, y: x + y]

@@ -3,19 +3,20 @@ from langgraph.prebuilt import ToolNode
 
 from agent.state import AgentState
 from agent.nodes import guardrail_node, blocked_response_node, create_model_node
-from tools.course_tools import get_available_courses
+from tools.course_tools import get_available_courses, make_prepare_enrollment_tool
 from tools.policy_tools import search_center_policy
 
-def create_nextstep_agent(llm, role: str = "guest"):
+def create_nextstep_agent(llm, role: str = "guest", user_id: int | None = None):
     """
     Xây dựng Đồ thị LangGraph StateGraph hoàn chỉnh theo chuẩn kiến trúc:
     - Node 1: `input_guardrail` (Kiểm tra an toàn & Prompt Injection)
     - Node 2: `blocked_response` (Trả về cảnh báo nếu vi phạm, tiết kiệm token)
     - Node 3: `model_node` (LLM suy luận & sinh tool calls)
-    - Node 4: `tools_node` (Thực thi các tool Database/RAG)
+    - Node 4: `tools_node` (Thực thi các tool Database/RAG/HITL Enrollment)
     """
-    # 1. Danh sách Tools
-    tools = [get_available_courses, search_center_policy]
+    # 1. Danh sách Tools (đặt prepare_enrollment_tool lên đầu để ưu tiên hành động đăng ký khi user yêu cầu)
+    prepare_enrollment_tool = make_prepare_enrollment_tool(user_role=role, user_id=user_id)
+    tools = [prepare_enrollment_tool, get_available_courses, search_center_policy]
     
     # 2. Khởi tạo StateGraph với AgentState
     graph = StateGraph(AgentState)
