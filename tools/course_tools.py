@@ -62,9 +62,9 @@ def make_prepare_enrollment_tool(user_role: str = "guest", user_id: int | None =
     @tool
     def prepare_course_enrollment(course_query: str) -> str:
         """
-        BẮT BUỘC gọi công cụ này bất cứ khi nào người dùng (cả khách vãng lai hoặc học viên) nói muốn ĐĂNG KÝ / GHI DANH một khóa học.
+        CHỈ gọi công cụ này khi người dùng nói rõ muốn ĐĂNG KÝ / GHI DANH vào một khóa học (ví dụ: "đăng ký khóa...", "ghi danh lớp...").
+        Nếu người dùng chỉ hỏi TƯ VẤN hoặc XEM THÔNG TIN khóa học, hãy dùng `get_available_courses`.
         Tham số `course_query`: tên khóa học hoặc mã ID khóa học (ví dụ: "Luyện thi IELTS mục tiêu 7.5+", "IELTS 7.5", "Toeic 500+", hoặc "4").
-        Công cụ sẽ kiểm tra điều kiện và tạo thẻ Xác nhận đăng ký / nút Đăng nhập trực tiếp trên khung chat.
         """
         try:
             course = None
