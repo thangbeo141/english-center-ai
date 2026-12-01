@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 
 from core.config import settings
 from agent.graph import create_nextstep_agent
+from guardrails.input_guardrails import mask_pii
 
 # Khởi tạo bộ giới hạn tốc độ (Rate Limiter) chống spam API
 limiter = Limiter(key_func=get_remote_address)
@@ -51,10 +52,16 @@ def get_llm():
         temperature=0.0
     )
 
+class HistoryItem(BaseModel):
+    role: str
+    content: str
+
+
 class ChatRequest(BaseModel):
     message: str
     user_role: Optional[str] = "guest" # "guest", "student", "teacher", "admin"
     user_id: Optional[int] = None
+    history: Optional[list[HistoryItem]] = []
 
 @app.get("/")
 def read_root():
@@ -103,9 +110,19 @@ def chat_with_agent(
         role = payload.user_role or "guest"
         agent_graph = create_nextstep_agent(llm, role=role, user_id=payload.user_id)
         
-        # Khởi tạo State đầu vào cho Đồ thị LangGraph
+        # Khởi tạo State đầu vào cho Đồ thị LangGraph (kèm lịch sử hội thoại ngắn hạn tối đa 6 lượt gần nhất)
+        history_messages = []
+        for item in (payload.history or [])[-6:]:
+            text = (item.content or "").strip()
+            if not text:
+                continue
+            if item.role == "user":
+                history_messages.append(HumanMessage(content=mask_pii(text[:500])))
+            elif item.role == "assistant":
+                history_messages.append(AIMessage(content=text[:1200]))
+
         initial_state = {
-            "messages": [HumanMessage(content=payload.message)],
+            "messages": history_messages + [HumanMessage(content=payload.message)],
             "user_role": role,
             "user_id": payload.user_id,
             "is_blocked": False,

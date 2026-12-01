@@ -21,11 +21,10 @@ def guardrail_node(state: AgentState) -> dict:
             "block_reason": result
         }
     
-    # Bọc dữ liệu sạch bằng Delimiter chống injection
-    safe_user_content = f"<USER_QUERY>\n{result}\n</USER_QUERY>"
     # Truyền đúng id của tin nhắn gốc để add_messages ghi đè in-place (xóa hoàn toàn PII thô khỏi state)
+    # Không bọc thẻ XML giả lập vào HumanMessage để tránh model lặp lại thẻ XML trong câu trả lời
     last_msg_id = messages[-1].id if messages else None
-    sanitized_msg = HumanMessage(id=last_msg_id, content=safe_user_content)
+    sanitized_msg = HumanMessage(id=last_msg_id, content=result)
 
     return {
         "messages": [sanitized_msg],

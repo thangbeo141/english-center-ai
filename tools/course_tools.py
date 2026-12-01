@@ -165,3 +165,87 @@ def make_prepare_enrollment_tool(user_role: str = "guest", user_id: int | None =
             )
 
     return prepare_course_enrollment
+
+
+def make_get_my_courses_tool(user_role: str = "guest", user_id: int | None = None):
+    """
+    Factory tạo Tool tra cứu danh sách khóa học MÀ CHÍNH HỌC VIÊN ĐÓ ĐÃ ĐĂNG KÝ
+    (truy vấn bảng enrollments JOIN courses theo user_id từ JWT).
+    """
+
+    @tool
+    def get_my_enrolled_courses() -> str:
+        """
+        Tra cứu danh sách các khóa học mà học viên hiện tại ĐÃ ĐĂNG KÝ ghi danh (từ bảng enrollments).
+        BẮT BUỘC gọi công cụ này khi người dùng hỏi: 'khóa học của tôi', 'tôi đã đăng ký khóa nào chưa',
+        'tôi đang học những khóa nào'. KHÔNG dùng get_available_courses cho câu hỏi này.
+        """
+        if user_role == "guest" or not user_id:
+            return json.dumps(
+                {
+                    "status": "AUTH_REQUIRED",
+                    "message": "Bạn chưa đăng nhập, nên hệ thống chưa thể xem danh sách khóa học đã đăng ký của bạn.",
+                },
+                ensure_ascii=False,
+            )
+
+        if user_role != "student":
+            return json.dumps(
+                {
+                    "status": "ROLE_NOT_ALLOWED",
+                    "message": "Chỉ tài khoản vai trò Học viên (student) mới có danh sách khóa học đã đăng ký.",
+                },
+                ensure_ascii=False,
+            )
+
+        try:
+            with get_db_cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT c.id, c.title, c.price, e.enrolled_at
+                    FROM enrollments e
+                    JOIN courses c ON e.course_id = c.id
+                    WHERE e.user_id = %s
+                    ORDER BY e.enrolled_at DESC;
+                    """,
+                    (user_id,),
+                )
+                rows = cur.fetchall()
+
+            if not rows:
+                return json.dumps(
+                    {
+                        "status": "EMPTY",
+                        "enrolled_courses": [],
+                        "message": "Hiện tại bạn CHƯA đăng ký khóa học nào tại trung tâm NextStep.",
+                    },
+                    ensure_ascii=False,
+                )
+
+            courses_list = []
+            for r in rows:
+                price_val = float(r["price"]) if r["price"] is not None else 0
+                courses_list.append(
+                    {
+                        "id": r["id"],
+                        "title": r["title"],
+                        "price": f"{price_val:,.0f} VNĐ".replace(",", "."),
+                        "enrolled_at": str(r["enrolled_at"]),
+                    }
+                )
+
+            return json.dumps(
+                {
+                    "status": "OK",
+                    "total": len(courses_list),
+                    "enrolled_courses": courses_list,
+                },
+                ensure_ascii=False,
+            )
+        except Exception as e:
+            return json.dumps(
+                {"status": "ERROR", "message": f"Lỗi truy vấn khóa học của học viên: {str(e)}"},
+                ensure_ascii=False,
+            )
+
+    return get_my_enrolled_courses
