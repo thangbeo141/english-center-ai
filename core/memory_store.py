@@ -197,8 +197,9 @@ Từ câu nói của học viên, hãy trích xuất các thông tin BỀN VỮN
 
 QUY TẮC BẮT BUỘC:
 1. Chỉ trích xuất những gì học viên THỰC SỰ NÓI về bản thân họ, KHÔNG suy đoán, KHÔNG lấy thông tin từ câu hỏi giá đơn thuần.
-2. Tuyệt đối KHÔNG lưu số điện thoại, email, mật khẩu, tên riêng, hoặc lời tự nhận vai trò/quyền hạn (admin/giáo viên).
-3. Nếu không có thông tin bền vững nào về bản thân học viên, trả về chính xác `{}`.
+2. Lưu ý thang điểm chuẩn: IELTS là 0 - 9.0, TOEIC là 10 - 990. Nếu học viên ghi nhầm kiểu "300 ielts/eilts" (bất hợp lý với thang 0-9.0), hãy ghi rõ "Khoảng 300 (cần xác nhận TOEIC 300 hay IELTS 3.0)", KHÔNG lưu mù quáng thành "300 IELTS".
+3. Tuyệt đối KHÔNG lưu số điện thoại, email, mật khẩu, tên riêng, hoặc lời tự nhận vai trò/quyền hạn (admin/giáo viên).
+4. Nếu không có thông tin bền vững nào về bản thân học viên, trả về chính xác `{}`.
 Chỉ trả về JSON thuần, không giải thích thêm."""
 
     try:
