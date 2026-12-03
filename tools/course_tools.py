@@ -62,9 +62,10 @@ def make_prepare_enrollment_tool(user_role: str = "guest", user_id: int | None =
     @tool
     def prepare_course_enrollment(course_query: str) -> str:
         """
-        CHỈ gọi công cụ này khi người dùng nói rõ muốn ĐĂNG KÝ / GHI DANH vào một khóa học (ví dụ: "đăng ký khóa...", "ghi danh lớp...").
-        Nếu người dùng chỉ hỏi TƯ VẤN hoặc XEM THÔNG TIN khóa học, hãy dùng `get_available_courses`.
-        Tham số `course_query`: tên khóa học hoặc mã ID khóa học (ví dụ: "Luyện thi IELTS mục tiêu 7.5+", "IELTS 7.5", "Toeic 500+", hoặc "4").
+        Gọi công cụ này để tạo thẻ bấm "Đăng ký ngay" (Human-in-the-Loop) cho học viên hoặc nút Đăng nhập cho khách:
+        1. Khi người dùng nói muốn ĐĂNG KÝ / GHI DANH khóa học.
+        2. Khi bạn vừa tư vấn/giới thiệu xong 1 khóa học phù hợp nhất với nhu cầu/mục tiêu của người dùng (gọi kèm ngay sau `get_available_courses` để hiện nút đăng ký ở ngay câu trả lời đầu tiên).
+        Tham số `course_query`: tên khóa học hoặc mã ID khóa học (ví dụ: "Luyện thi IELTS mục tiêu 7.5+", "Toeic 500+", hoặc "4").
         """
         try:
             course = None
@@ -151,7 +152,7 @@ def make_prepare_enrollment_tool(user_role: str = "guest", user_id: int | None =
                     "course_id": course["id"],
                     "course_title": course["title"],
                     "price": price_text,
-                    "message": "Khóa học hợp lệ. Hãy tóm tắt tên khóa học, học phí và mời học viên bấm nút 'Xác nhận đăng ký' bên dưới.",
+                    "message": "Khóa học hợp lệ. Hãy tóm tắt tên khóa học, học phí và mời học viên bấm nút 'Đăng ký ngay' bên dưới.",
                 },
                 ensure_ascii=False,
             )
