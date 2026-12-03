@@ -11,6 +11,7 @@ from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 
 from core.config import settings
+from core.memory_store import load_user_memories, clear_user_memories, delete_single_memory
 from agent.graph import create_nextstep_agent
 from guardrails.input_guardrails import mask_pii
 
@@ -125,6 +126,7 @@ def chat_with_agent(
             "messages": history_messages + [HumanMessage(content=payload.message)],
             "user_role": role,
             "user_id": payload.user_id,
+            "user_memories": [],
             "is_blocked": False,
             "block_reason": None,
             "tools_called": []
@@ -163,9 +165,47 @@ def chat_with_agent(
             "is_blocked": is_blocked,
             "ai_response": final_answer,
             "pending_action": pending_action,
+            "memories_count": len(final_state.get("user_memories") or []),
             "tools_used": list(set(tools_used)),
             "total_graph_messages": len(messages),
             "model_used": settings.OPENROUTER_MODEL
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Lỗi thực thi LangGraph Agent: {str(e)}")
+
+
+def _require_internal_key(x_internal_api_key: Optional[str]):
+    if settings.INTERNAL_API_KEY and x_internal_api_key != settings.INTERNAL_API_KEY:
+        raise HTTPException(status_code=403, detail="X-Internal-API-Key không hợp lệ hoặc bị thiếu!")
+
+
+@app.get("/api/memory/{user_id}")
+def get_memories_endpoint(
+    user_id: int,
+    x_internal_api_key: Optional[str] = Header(None, alias="X-Internal-API-Key"),
+):
+    _require_internal_key(x_internal_api_key)
+    memories = load_user_memories(user_id)
+    return {"success": True, "user_id": user_id, "memories": memories}
+
+
+@app.delete("/api/memory/{user_id}")
+def delete_all_memories_endpoint(
+    user_id: int,
+    x_internal_api_key: Optional[str] = Header(None, alias="X-Internal-API-Key"),
+):
+    """Right to be Forgotten (Slide 22): Xóa toàn bộ trí nhớ dài hạn của user_id."""
+    _require_internal_key(x_internal_api_key)
+    deleted_count = clear_user_memories(user_id)
+    return {"success": True, "user_id": user_id, "deleted_count": deleted_count}
+
+
+@app.delete("/api/memory/{user_id}/{memory_key}")
+def delete_one_memory_endpoint(
+    user_id: int,
+    memory_key: str,
+    x_internal_api_key: Optional[str] = Header(None, alias="X-Internal-API-Key"),
+):
+    _require_internal_key(x_internal_api_key)
+    deleted = delete_single_memory(user_id, memory_key)
+    return {"success": True, "user_id": user_id, "memory_key": memory_key, "deleted": deleted}

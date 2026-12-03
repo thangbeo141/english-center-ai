@@ -39,7 +39,20 @@ ROLE_SPECIFIC_INSTRUCTIONS = {
 """
 }
 
-def get_system_prompt_for_role(role: str = "guest") -> str:
-    """Tạo System Prompt động dựa trên vai trò của người dùng (Role-based)"""
+def get_system_prompt_for_role(role: str = "guest", memory_context: str = "") -> str:
+    """
+    Tạo System Prompt theo Tháp Context 7 lớp (Slide 8):
+    1. Policy & Guardrails (BASE_PROMPT)
+    2. Role / Task Instructions
+    3. Long-term User Memory Profile (nếu học viên đã đăng nhập & có dữ liệu)
+    """
     instruction = ROLE_SPECIFIC_INSTRUCTIONS.get(role, ROLE_SPECIFIC_INSTRUCTIONS["guest"])
-    return f"{BASE_PROMPT}\n\n{instruction}"
+    prompt = f"{BASE_PROMPT}\n\n{instruction}"
+    if memory_context:
+        prompt += (
+            "\n\nHỒ SƠ HỌC TẬP ĐÃ GHI NHỚ CỦA HỌC VIÊN (Long-term Memory):\n"
+            f"{memory_context}\n"
+            "- Hãy tận dụng thông tin trên để tư vấn cá nhân hóa đúng trình độ, mục tiêu và lịch rảnh của học viên mà không cần hỏi lại. "
+            "Nếu câu hỏi hiện tại mâu thuẫn với bộ nhớ cũ, ưu tiên thông tin mới nhất học viên vừa nói; nếu mâu thuẫn với quy chế trung tâm, quy chế luôn thắng."
+        )
+    return prompt
