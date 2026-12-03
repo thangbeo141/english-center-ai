@@ -1,3 +1,4 @@
+from cachetools import TTLCache
 from langchain_core.tools import tool
 from langchain_openai import OpenAIEmbeddings
 from core.database import get_db_cursor
@@ -5,14 +6,23 @@ from core.config import settings
 from core.reranker import reranker
 from core.knowledge_graph import knowledge_graph
 
+# Cache kết quả tra cứu chính sách (Vector + Rerank + GraphRAG) trong 10 phút
+_policy_cache = TTLCache(maxsize=64, ttl=settings.COURSE_CACHE_TTL)
+_embeddings_instance = None
+
+
 def get_embeddings():
-    if not settings.OPENROUTER_API_KEY:
-        raise ValueError("Chưa cấu hình OPENROUTER_API_KEY trong file .env!")
-    return OpenAIEmbeddings(
-        model="openai/text-embedding-3-small",
-        openai_api_key=settings.OPENROUTER_API_KEY,
-        openai_api_base=settings.OPENROUTER_BASE_URL
-    )
+    global _embeddings_instance
+    if _embeddings_instance is None:
+        if not settings.OPENROUTER_API_KEY:
+            raise ValueError("Chưa cấu hình OPENROUTER_API_KEY trong file .env!")
+        _embeddings_instance = OpenAIEmbeddings(
+            model="openai/text-embedding-3-small",
+            openai_api_key=settings.OPENROUTER_API_KEY,
+            openai_api_base=settings.OPENROUTER_BASE_URL,
+        )
+    return _embeddings_instance
+
 
 @tool
 def search_center_policy(query: str) -> str:
@@ -21,10 +31,14 @@ def search_center_policy(query: str) -> str:
     quy định hoàn trả học phí, quyền lợi học thử và cam kết chuẩn đầu ra của Trung tâm Tiếng Anh NextStep từ tài liệu PDF chính thức.
     Hãy sử dụng công cụ này bất cứ khi nào người dùng hỏi về: bảo lưu, hoàn tiền, rút học phí, nghỉ học, quy định chuyên cần, cam kết thi lại, học thử hoặc chuyển lớp.
     """
+    cache_key = " ".join((query or "").strip().lower().split())
+    if cache_key and cache_key in _policy_cache:
+        return _policy_cache[cache_key]
+
     try:
         embeddings = get_embeddings()
         query_vector = embeddings.embed_query(query)
-        
+
         with get_db_cursor() as cur:
             # Stage 1 (Bi-Encoder): Lấy rộng Top 8 đoạn tiềm năng nhất từ pgvector
             cur.execute("""
@@ -60,6 +74,9 @@ def search_center_policy(query: str) -> str:
         if graph_context:
             output_parts.append("=== MẠNG LƯỚI QUAN HỆ ĐA BƯỚC (KNOWLEDGE GRAPH) ===\n" + graph_context)
 
-        return "\n\n".join(output_parts)
+        final_output = "\n\n".join(output_parts)
+        if cache_key:
+            _policy_cache[cache_key] = final_output
+        return final_output
     except Exception as e:
         return f"Lỗi khi tra cứu tài liệu chính sách qua pgvector & reranker: {str(e)}"

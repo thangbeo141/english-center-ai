@@ -1,3 +1,4 @@
+import time
 from contextlib import contextmanager
 import psycopg2
 from psycopg2 import pool
@@ -5,6 +6,7 @@ from psycopg2.extras import RealDictCursor
 from core.config import settings
 
 _connection_pool = None
+_last_verified_at = 0.0
 
 
 def get_pool():
@@ -12,7 +14,6 @@ def get_pool():
     if _connection_pool is None:
         if not settings.DATABASE_URL:
             raise ValueError("Chưa cấu hình DATABASE_URL trong file .env!")
-        # Khởi tạo ThreadedConnectionPool: tối thiểu 1, tối đa 10 kết nối dùng chung
         _connection_pool = pool.ThreadedConnectionPool(
             minconn=1,
             maxconn=10,
@@ -24,17 +25,18 @@ def get_pool():
 @contextmanager
 def get_db_cursor():
     """
-    Context manager quản lý mượn và trả kết nối từ Pool an toàn.
-    Tự động phát hiện và làm mới kết nối nếu Neon Serverless vừa ngủ dậy làm đứt SSL.
+    Context manager quản lý kết nối Neon PostgreSQL an toàn và tốc độ cao:
+    Chỉ ping SELECT 1 khi kết nối nghỉ quá 60 giây (tránh tốn round-trip thừa ở mọi request).
     """
+    global _last_verified_at
     p = get_pool()
     conn = p.getconn()
     try:
-        # Kiểm tra kết nối còn sống không trước khi giao cho tool
+        now = time.time()
         if conn.closed:
             p.putconn(conn, close=True)
             conn = p.getconn()
-        else:
+        elif now - _last_verified_at > 60:
             try:
                 with conn.cursor() as ping_cur:
                     ping_cur.execute("SELECT 1;")
@@ -45,6 +47,7 @@ def get_db_cursor():
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
             yield cur
         conn.commit()
+        _last_verified_at = time.time()
     except Exception:
         if not conn.closed:
             conn.rollback()

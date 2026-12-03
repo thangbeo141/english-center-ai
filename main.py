@@ -1,6 +1,6 @@
 import json
 from typing import Optional
-from fastapi import FastAPI, HTTPException, Request, Header
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Header
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from slowapi import Limiter, _rate_limit_exceeded_handler
@@ -11,7 +11,12 @@ from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 
 from core.config import settings
-from core.memory_store import load_user_memories, clear_user_memories, delete_single_memory
+from core.memory_store import (
+    load_user_memories,
+    clear_user_memories,
+    delete_single_memory,
+    save_memory_background,
+)
 from agent.graph import create_nextstep_agent
 from guardrails.input_guardrails import mask_pii
 
@@ -35,23 +40,30 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+_llm_instance = None
+
+
 def get_llm():
-    if not settings.OPENROUTER_API_KEY:
-        raise HTTPException(
-            status_code=500,
-            detail="Chưa cấu hình OPENROUTER_API_KEY trong file .env của english-center-ai!"
+    global _llm_instance
+    if _llm_instance is None:
+        if not settings.OPENROUTER_API_KEY:
+            raise HTTPException(
+                status_code=500,
+                detail="Chưa cấu hình OPENROUTER_API_KEY trong file .env của english-center-ai!"
+            )
+
+        _llm_instance = ChatOpenAI(
+            model=settings.OPENROUTER_MODEL,
+            openai_api_key=settings.OPENROUTER_API_KEY,
+            openai_api_base=settings.OPENROUTER_BASE_URL,
+            default_headers={
+                "HTTP-Referer": "http://localhost:8000",
+                "X-Title": "English Center AI Agent"
+            },
+            temperature=0.0,
+            max_tokens=800
         )
-    
-    return ChatOpenAI(
-        model=settings.OPENROUTER_MODEL,
-        openai_api_key=settings.OPENROUTER_API_KEY,
-        openai_api_base=settings.OPENROUTER_BASE_URL,
-        default_headers={
-            "HTTP-Referer": "http://localhost:8000",
-            "X-Title": "English Center AI Agent"
-        },
-        temperature=0.0
-    )
+    return _llm_instance
 
 class HistoryItem(BaseModel):
     role: str
@@ -92,6 +104,7 @@ def health_check():
 def chat_with_agent(
     request: Request,
     payload: ChatRequest,
+    background_tasks: BackgroundTasks,
     x_internal_api_key: Optional[str] = Header(None, alias="X-Internal-API-Key")
 ):
     """
@@ -157,6 +170,16 @@ def chat_with_agent(
                         }
                 except Exception:
                     pass
+
+        # Đẩy trích xuất & lưu Long-term Memory ra chạy nền sau khi đã chuẩn bị xong câu trả lời
+        if background_tasks is not None and not is_blocked and role != "guest" and payload.user_id:
+            last_human = ""
+            for msg in reversed(messages):
+                if isinstance(msg, HumanMessage):
+                    last_human = msg.content
+                    break
+            if last_human:
+                background_tasks.add_task(save_memory_background, llm, payload.user_id, last_human)
 
         return {
             "success": True,

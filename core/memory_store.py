@@ -203,7 +203,7 @@ QUY TẮC BẮT BUỘC:
 Chỉ trả về JSON thuần, không giải thích thêm."""
 
     try:
-        resp = llm.invoke([
+        resp = llm.bind(max_tokens=200).invoke([
             SystemMessage(content=extractor_prompt),
             HumanMessage(content=mask_pii(user_text)),
         ])
@@ -221,3 +221,15 @@ Chỉ trả về JSON thuần, không giải thích thêm."""
     except Exception as e:
         logger.warning(f"Lỗi trích xuất memory: {e}")
         return {}
+
+
+def save_memory_background(llm, user_id: Optional[int], user_text: str):
+    """Chạy nền sau khi đã trả câu trả lời về cho user để giảm latency."""
+    if not user_id or not user_text:
+        return
+    try:
+        facts = extract_learning_facts(llm, user_text)
+        if facts:
+            upsert_user_memories(user_id, facts, source="chat")
+    except Exception as e:
+        logger.warning(f"Lỗi background save_memory cho user_id={user_id}: {e}")
